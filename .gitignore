@@ -1,0 +1,6 @@
+# Ignore all GRIB weather data files
+*.grib
+*.grib2
+
+# Ignore the entire data directory where downloads are saved
+backend/data/

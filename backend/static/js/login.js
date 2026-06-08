@@ -103,6 +103,8 @@ document.addEventListener(
                         document.getElementById(
                             "signup-password"
                         ).value,
+
+                        role: document.getElementById("signup-role").value,
                     };
 
                     try {
@@ -161,6 +163,36 @@ document.addEventListener(
                 }
             );
         }
+
+        const roleButtons =
+        document.querySelectorAll(".role-btn");
+
+        const selectedRole =
+        document.getElementById(
+            "selected-role"
+        );
+
+        roleButtons.forEach(btn => {
+
+            btn.addEventListener(
+                "click",
+                () => {
+
+                    roleButtons.forEach(
+                        b => b.classList.remove(
+                            "active"
+                        )
+                    );
+
+                    btn.classList.add(
+                        "active"
+                    );
+
+                    selectedRole.value =
+                    btn.dataset.role;
+                }
+            );
+        });
 
         const loginBtn =
         document.getElementById(
