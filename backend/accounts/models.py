@@ -21,3 +21,18 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return self.email
+    
+    ROLE_CHOICES = [
+
+        ("analyst", "Analyst"),
+
+        ("range_officer", "Range Officer"),
+
+        ("researcher", "Researcher"),
+    ]
+
+    role = models.CharField(
+        max_length=50,
+        choices=ROLE_CHOICES,
+        default="researcher"
+    )

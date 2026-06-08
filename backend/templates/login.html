@@ -84,17 +84,17 @@ console.log("LOGIN JS LOADED");
 
         <div class="role-select">
 
-          <button type="button" class="role-btn active">
+          <button type="button" class="role-btn active" data-role="analyst">
             <i class="ti ti-chart-line"></i>
             Analyst
           </button>
 
-          <button type="button" class="role-btn">
+          <button type="button" class="role-btn" data-role="range_officer">
             <i class="ti ti-tree"></i>
             Range officer
           </button>
 
-          <button type="button" class="role-btn">
+          <button type="button" class="role-btn" data_role="researcher">
             <i class="ti ti-microscope"></i>
             Researcher
           </button>
@@ -285,6 +285,22 @@ console.log("LOGIN JS LOADED");
             id="signup-domain"
             placeholder="Research / Govt / Monitoring"
           >
+        </div>
+      </div>
+
+      <div class="field">
+        <label>User Role</label>
+
+        <div class="field-wrap role-wrap">
+
+          <i class="ti ti-users field-icon"></i>
+
+          <select id="signup-role" class="role-dropdown">
+            <option value="Analyst">Analyst</option>
+            <option value="Range Officer">Range Officer</option>
+            <option value="Researcher">Researcher</option>
+          </select>
+
         </div>
       </div>
 

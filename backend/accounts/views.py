@@ -19,6 +19,7 @@ def auth_signup(request):
         affiliation = data.get("affiliation")
         domain = data.get("domain")
         password = data.get("password")
+        role = data.get("role")
 
         if not all([name, email, password]):
 
@@ -41,7 +42,8 @@ def auth_signup(request):
             first_name=name,
             phone=phone,
             affiliation=affiliation,
-            domain=domain
+            domain=domain,
+            role=role
         )
 
         login(request, user)
@@ -67,6 +69,7 @@ def auth_login(request):
 
         email = data.get("email")
         password = data.get("password")
+        role=data.get("role")
 
         try:
             user_obj = CustomUser.objects.get(email=email)
