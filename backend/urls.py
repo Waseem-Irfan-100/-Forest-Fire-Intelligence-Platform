@@ -16,8 +16,8 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
-from .views import fires
+import views
 
 urlpatterns = [
-    path('fires/', fires),
+    path("api/fwi-summary/", views.fwi_summary),
 ]

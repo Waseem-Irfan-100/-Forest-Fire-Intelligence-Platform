@@ -134,7 +134,13 @@ def login_page(request):
 
 def dashboard_page(request):
 
+    context = {}
+    if request.user.is_authenticated: context["user_name"] = request.user.first_name or request.user.username
+    context["user_email"] = request.user.email
+    context["user_initials"] = (request.user.first_name or request.user.username)[:2].upper()
+    
     return render(
         request,
-        "dashboard.html"
+        "dashboard.html",
+        context
     )
