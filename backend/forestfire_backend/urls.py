@@ -12,4 +12,7 @@ urlpatterns = [
         "",
         include("accounts.urls")
     ),
+
+    path("api/", include("api.urls")),
+
 ]

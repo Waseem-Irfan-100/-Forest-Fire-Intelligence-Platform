@@ -39,7 +39,16 @@ SELECT
     tp,
     source
 FROM wildfire.weather_grid
-WHERE forecast_hour = 0
+WHERE forecast_hour IN (0,21)
+            
+ON CONFLICT
+(
+    timestamp,
+    forecast_hour,
+    lat,
+    lon
+)
+DO NOTHING
 """)
 
 conn.commit()

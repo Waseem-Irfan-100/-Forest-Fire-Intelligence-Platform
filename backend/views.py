@@ -1,19 +1,32 @@
-import os
-import requests
-
 from django.http import JsonResponse
+from django.db import connection
 
-def fires(request):
-    api_key = os.getenv("FIRMS_API_KEY")
+def fwi_summary(request):
+    forecast_hour = int(request.GET.get("forecast_hour", 0))
 
-    url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/json/"
-        f"{api_key}/VIIRS_SNPP_NRT/68,6,98,38/1")
-    
-    try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        return JsonResponse(data, safe=False)
-    
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status = 500)
+    query = """
+    SELECT
+        AVG(ffmc) as ffmc,
+        AVG(dmc) as dmc,
+        AVG(dc) as dc,
+        AVG(isi) as isi,
+        AVG(bui) as bui,
+        AVG(fwi) as fwi,
+        AVG(dsr) as dsr
+    FROM wildfire.fwi_grid
+    WHERE forecast_hour = %s
+    """
+
+    with connection.cursor() as cur:
+        cur.execute(query, [forecast_hour])
+        row = cur.fetchone()
+
+    return JsonResponse({
+        "ffmc": round(row[0],2),
+        "dmc": round(row[1],2),
+        "dc": round(row[2],2),
+        "isi": round(row[3],2),
+        "bui": round(row[4],2),
+        "fwi": round(row[5],2),
+        "dsr": round(row[6],2),
+    })

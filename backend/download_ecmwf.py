@@ -1,291 +1,260 @@
-from datetime import datetime, UTC
+"""
+Download ECMWF IFS 0.25° operational GRIB2 files for the active cycle.
+
+- Before 13:40 IST (or if today's files are not on the server yet), uses yesterday's 00Z.
+- Skips download when the cycle is already complete in PostgreSQL or valid GRIBs exist.
+- Downloads missing files in parallel with large chunks for better throughput.
+"""
+from __future__ import annotations
+
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, timedelta
 from pathlib import Path
-import requests
+
 import cfgrib
-import os
+import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-# =====================================================
-# CONFIG
-# =====================================================
+from ecmwf_config import (
+    DATA_DIR,
+    FORECAST_HOURS,
+    IST,
+    MIN_GRIB_MB,
+    PUBLICATION_CUTOFF,
+    build_pipeline_manifest,
+    db_connect,
+    grib_filename,
+    grib_url,
+    local_grib_complete,
+    resolve_cycle_date,
+    weather_cycle_complete,
+    write_manifest,
+)
 
 MAX_RETRIES = 3
+CHUNK_BYTES = 4 * 1024 * 1024
+MAX_WORKERS = len(FORECAST_HOURS)
 
-today = datetime.now(UTC).strftime("%Y%m%d")
+_session: requests.Session | None = None
 
-base = (
-    f"https://data.ecmwf.int/"
-    f"forecasts/{today}/00z/ifs/0p25/oper"
-)
 
-hours = [0, 24, 48, 72]
+def _get_session() -> requests.Session:
+    global _session
+    if _session is not None:
+        return _session
 
-save_dir = Path("data/ecmwf")
-save_dir.mkdir(parents=True, exist_ok=True)
-
-# =====================================================
-# SESSION
-# =====================================================
-
-session = requests.Session()
-
-retries = Retry(
-    total=5,
-    backoff_factor=2,
-    status_forcelist=[
-        500,
-        502,
-        503,
-        504
-    ]
-)
-
-session.mount(
-    "https://",
-    HTTPAdapter(max_retries=retries)
-)
-
-# =====================================================
-# VALIDATE FILE SIZE
-# =====================================================
-
-def validate_size(path):
-
-    size_mb = (
-        path.stat().st_size
-        / (1024 * 1024)
+    session = requests.Session()
+    retries = Retry(
+        total=4,
+        backoff_factor=1.5,
+        status_forcelist=[500, 502, 503, 504],
+        allowed_methods=["GET", "HEAD"],
     )
-
-    print(
-        f"Size: {size_mb:.2f} MB"
+    adapter = HTTPAdapter(
+        max_retries=retries,
+        pool_connections=MAX_WORKERS,
+        pool_maxsize=MAX_WORKERS,
     )
+    session.mount("https://", adapter)
+    session.headers.update({"User-Agent": "forestfire-pipeline/1.0"})
+    _session = session
+    return session
 
-    return size_mb > 50
+
+def validate_size(path: Path) -> bool:
+    size_mb = path.stat().st_size / (1024 * 1024)
+    print(f"  Size: {size_mb:.2f} MB")
+    return size_mb > MIN_GRIB_MB
 
 
-# =====================================================
-# VALIDATE GRIB
-# =====================================================
-
-def validate_grib(path):
-
+def validate_grib(path: Path) -> bool:
     try:
-
-        datasets = cfgrib.open_datasets(
-            str(path)
-        )
-
-        if len(datasets) == 0:
-            return False
-
-        print(
-            f"GRIB valid "
-            f"({len(datasets)} datasets)"
-        )
-
-        return True
-
-    except Exception as e:
-
-        print(
-            "GRIB validation failed:",
-            e
-        )
-
+        datasets = cfgrib.open_datasets(str(path))
+        ok = len(datasets) > 0
+        if ok:
+            print(f"  GRIB valid ({len(datasets)} datasets)")
+        return ok
+    except Exception as exc:
+        print(f"  GRIB validation failed: {exc}")
         return False
 
 
-# =====================================================
-# DOWNLOAD ONE FILE
-# =====================================================
-
-def download_file(hour):
-
-    filename = (
-        f"{today}000000-"
-        f"{hour}h-oper-fc.grib2"
-    )
-
-    url = f"{base}/{filename}"
-
-    save_path = save_dir / filename
-
-    for attempt in range(
-        1,
-        MAX_RETRIES + 1
-    ):
-
-        print("\n" + "=" * 60)
-        print(
-            f"Downloading {filename}"
-        )
-        print(
-            f"Attempt "
-            f"{attempt}/{MAX_RETRIES}"
-        )
-
-        try:
-
-            with session.get(
-                url,
-                stream=True,
-                timeout=(30, 300)
-            ) as r:
-
-                r.raise_for_status()
-
-                total_size = int(
-                    r.headers.get(
-                        "content-length",
-                        0
-                    )
-                )
-
-                downloaded = 0
-
-                with open(
-                    save_path,
-                    "wb"
-                ) as f:
-
-                    for chunk in r.iter_content(
-                        chunk_size=1024*1024
-                    ):
-
-                        if chunk:
-
-                            f.write(chunk)
-
-                            downloaded += len(chunk)
-
-                            if total_size:
-
-                                percent = (
-                                    downloaded
-                                    / total_size
-                                    * 100
-                                )
-
-                                print(
-                                    f"\r"
-                                    f"{percent:.1f}% ",
-                                    end=""
-                                )
-
-            print(
-                "\nDownload completed"
-            )
-
-            # -------------------------
-            # Validate Size
-            # -------------------------
-
-            if not validate_size(
-                save_path
-            ):
-
-                print(
-                    "Invalid file size"
-                )
-
-                save_path.unlink(
-                    missing_ok=True
-                )
-
-                continue
-
-            # -------------------------
-            # Validate GRIB
-            # -------------------------
-
-            if not validate_grib(
-                save_path
-            ):
-
-                print(
-                    "Corrupt GRIB"
-                )
-
-                save_path.unlink(
-                    missing_ok=True
-                )
-
-                continue
-
-            print(
-                "Validation successful"
-            )
-
+def remote_available(cycle_date: date, hour: int) -> bool:
+    url = grib_url(cycle_date, hour)
+    try:
+        resp = _get_session().head(url, timeout=(10, 30), allow_redirects=True)
+        if resp.status_code == 200:
             return True
+        if resp.status_code == 404:
+            return False
+        # Some servers reject HEAD; fall back to a tiny ranged GET.
+        resp = _get_session().get(
+            url,
+            headers={"Range": "bytes=0-0"},
+            timeout=(10, 30),
+            stream=True,
+        )
+        return resp.status_code in (200, 206)
+    except requests.RequestException:
+        return False
 
-        except Exception as e:
 
-            print(
-                "\nDownload failed:"
-            )
+def resolve_target_cycle() -> date:
+    now_ist = datetime.now(IST)
+    candidate = resolve_cycle_date(now_ist)
+    print(f"Local time (IST): {now_ist.strftime('%Y-%m-%d %H:%M')}")
+    print(f"Publication cutoff: {PUBLICATION_CUTOFF.strftime('%H:%M')} IST")
 
-            print(e)
+    if remote_available(candidate, 0):
+        print(f"Using cycle date: {candidate.isoformat()}")
+        return candidate
 
-            save_path.unlink(
-                missing_ok=True
-            )
+    yesterday = candidate - timedelta(days=1)
+    if remote_available(yesterday, 0):
+        print(
+            f"Today's cycle not on server yet — falling back to {yesterday.isoformat()}"
+        )
+        return yesterday
 
     print(
-        f"\nFAILED: {filename}"
+        f"WARNING: neither {candidate} nor {yesterday} 0h file is reachable; "
+        f"keeping {candidate} and retrying download."
     )
+    return candidate
 
+
+def _download_bytes(url: str, save_path: Path) -> None:
+    session = _get_session()
+    with session.get(url, stream=True, timeout=(15, 600)) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("content-length", 0))
+        downloaded = 0
+        with save_path.open("wb") as handle:
+            for chunk in resp.iter_content(chunk_size=CHUNK_BYTES):
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if total:
+                    pct = downloaded / total * 100
+                    print(f"\r  {pct:5.1f}%", end="", flush=True)
+    print()
+
+
+def download_one(cycle_date: date, hour: int) -> bool:
+    filename = grib_filename(cycle_date, hour)
+    save_path = DATA_DIR / filename
+    url = grib_url(cycle_date, hour)
+
+    if save_path.is_file() and validate_size(save_path) and validate_grib(save_path):
+        print(f"SKIP (valid local): {filename}")
+        return True
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        print(f"\n{'=' * 60}\n{filename}  attempt {attempt}/{MAX_RETRIES}")
+        try:
+            if not remote_available(cycle_date, hour):
+                print(f"  Not on server (404): {url}")
+                save_path.unlink(missing_ok=True)
+                break
+
+            _download_bytes(url, save_path)
+
+            if not validate_size(save_path):
+                print("  Invalid file size")
+                save_path.unlink(missing_ok=True)
+                continue
+
+            if not validate_grib(save_path):
+                print("  Corrupt GRIB")
+                save_path.unlink(missing_ok=True)
+                continue
+
+            print("  OK")
+            return True
+
+        except Exception as exc:
+            print(f"  Download failed: {exc}")
+            save_path.unlink(missing_ok=True)
+
+    print(f"FAILED: {filename}")
     return False
 
 
-# =====================================================
-# MAIN
-# =====================================================
+def download_cycle(cycle_date: date) -> int:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    def _on_disk(path: Path) -> bool:
+        return path.is_file() and path.stat().st_size >= MIN_GRIB_MB * 1024 * 1024
 
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import as_completed
+    missing = [
+        hour
+        for hour in FORECAST_HOURS
+        if not _on_disk(DATA_DIR / grib_filename(cycle_date, hour))
+    ]
 
-if __name__ == "__main__":
+    if not missing:
+        print("All GRIB files already present and valid on disk.")
+        return len(FORECAST_HOURS)
+
+    print(f"Downloading {len(missing)} file(s) with {MAX_WORKERS} workers …")
 
     success = 0
-
-    with ThreadPoolExecutor(
-        max_workers=4
-    ) as executor:
-
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = {
-            executor.submit(
-                download_file,
-                hour
-            ): hour
-            for hour in hours
+            pool.submit(download_one, cycle_date, hour): hour for hour in missing
         }
-
-        for future in as_completed(
-            futures
-        ):
-
+        for future in as_completed(futures):
             hour = futures[future]
-
             try:
-
-                result = future.result()
-
-                if result:
+                if future.result():
                     success += 1
+            except Exception as exc:
+                print(f"Forecast {hour}h error: {exc}")
 
-            except Exception as e:
+    already = len(FORECAST_HOURS) - len(missing)
+    return already + success
 
-                print(
-                    f"Forecast "
-                    f"{hour}h failed:"
-                )
 
-                print(e)
+def main() -> int:
+    print("=" * 60)
+    print("ECMWF DOWNLOAD")
+    print("=" * 60)
 
-    print("\n" + "=" * 60)
+    cycle_date = resolve_target_cycle()
+    conn = db_connect()
 
-    print(
-        f"Completed "
-        f"{success}/{len(hours)} files"
-    )
+    manifest = build_pipeline_manifest(cycle_date, conn)
+    conn.close()
+
+    if manifest["weather_in_db"]:
+        print(f"Cycle {cycle_date} already complete in weather_grid — skip download.")
+        manifest["skip_download"] = True
+        write_manifest(manifest)
+        return 0
+
+    if local_grib_complete(cycle_date):
+        print(f"Valid local GRIBs for {cycle_date} — skip download.")
+        manifest["skip_download"] = True
+        manifest["grib_on_disk"] = True
+        write_manifest(manifest)
+        return 0
+
+    manifest["skip_download"] = False
+    write_manifest(manifest)
+
+    ok = download_cycle(cycle_date)
+    print(f"\n{'=' * 60}\nCompleted {ok}/{len(FORECAST_HOURS)} files")
+
+    conn = db_connect()
+    manifest = build_pipeline_manifest(cycle_date, conn)
+    manifest["skip_download"] = ok == len(FORECAST_HOURS)
+    conn.close()
+    write_manifest(manifest)
+
+    return 0 if ok == len(FORECAST_HOURS) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

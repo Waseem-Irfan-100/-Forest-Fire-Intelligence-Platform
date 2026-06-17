@@ -1,18 +1,18 @@
 import re
+from datetime import date
 from pathlib import Path
+
 import cfgrib
 import psycopg2
 
-# =====================================================
-# DATABASE CONFIG
-# =====================================================
-DB_CONFIG = {
-    "dbname": "forestfiredb",
-    "user": "postgres",
-    "password": "REDACTED",
-    "host": "localhost",
-    "port": "5433"
-}
+from ecmwf_config import (
+    DATA_DIR,
+    FORECAST_HOURS,
+    db_connect,
+    grib_filename,
+    read_manifest,
+    resolve_cycle_date,
+)
 
 # =====================================================
 # PROCESS SINGLE GRIB FILE
@@ -138,15 +138,33 @@ def process_file(grib_file, conn):
 # =====================================================
 # MAIN
 # =====================================================
+def _active_cycle_date() -> date:
+    manifest = read_manifest()
+    if manifest and manifest.get("cycle_date"):
+        return date.fromisoformat(manifest["cycle_date"])
+    return resolve_cycle_date()
+
+
+def _cycle_files(cycle_date: date) -> list[Path]:
+    files = []
+    for hour in FORECAST_HOURS:
+        path = DATA_DIR / grib_filename(cycle_date, hour)
+        if path.is_file():
+            files.append(path)
+    return files
+
+
 def main():
-    data_dir = Path("data/ecmwf")
-    files = sorted(data_dir.glob("*.grib2"))
+    cycle_date = _active_cycle_date()
+    files = _cycle_files(cycle_date)
 
     if not files:
-        print("No GRIB files found.")
+        print(f"No GRIB files found for cycle {cycle_date}.")
         return
 
-    conn = psycopg2.connect(**DB_CONFIG)
+    print(f"Loading cycle {cycle_date} ({len(files)} files)")
+
+    conn = db_connect()
     cur = conn.cursor()
 
     print("Removing old forecast data...")
@@ -167,6 +185,7 @@ def main():
 
     conn.close()
     print("\nAll forecast files processed.")
+
 
 if __name__ == "__main__":
     main()

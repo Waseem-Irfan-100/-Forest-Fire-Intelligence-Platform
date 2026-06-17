@@ -17,27 +17,16 @@ urlpatterns = [
     ),
 
     path(
-        "api/auth/login/",
-        auth_login
-    ),
-
-    path(
-        "api/auth/logout/",
-        auth_logout
-    ),
-
-    path(
-        "api/auth/status/",
-        auth_status
-    ),
-
-    path(
         "",
+        dashboard_page
+    ),
+
+    path(
+        "login/",
         login_page
     ),
-
     path(
         "dashboard/",
         dashboard_page
-    ),
+    )
 ]

@@ -28,6 +28,169 @@
     return               { label: "Low",        cls: "risk-low"       };
   }
 
+  let activeForecastHour = 0;
+
+  /* ── Point-in-India checker ── */
+
+let indiaStatesGeoJSON = null;
+
+function raycastInPolygon(lngLat, ring) {
+  const lng = lngLat[0];
+  const lat = lngLat[1];
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    const crosses = ((yi > lat) !== (yj > lat)) &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function isPointInFeature(lng, lat, feature) {
+  const geom = feature.geometry;
+  if (!geom) return false;
+  const polygons = geom.type === "Polygon"
+    ? [geom.coordinates]
+    : geom.coordinates;   // MultiPolygon
+  return polygons.some((poly) => raycastInPolygon([lng, lat], poly[0]));
+}
+
+/* ONE definitive isPointInIndia — bbox first, then precise polygon check */
+function isPointInIndia(lng, lat) {
+  // Quick reject: outside India's geographic bounding box
+  const inBBox = lat >= 6.5 && lat <= 37.6 && lng >= 68.0 && lng <= 97.5;
+  if (!inBBox) return false;  // ocean, other country — definitely outside
+
+  // Precise check using state polygons (once loaded)
+  if (!indiaStatesGeoJSON) return true;  // bbox passed but GeoJSON not ready — allow
+  return indiaStatesGeoJSON.features.some(f => isPointInFeature(lng, lat, f));
+}
+
+let toastTimer = null;
+
+function showWarning(title, body, variant = "domain") {
+  const toast    = document.getElementById("domain-toast");
+  const titleEl  = document.getElementById("toast-title");
+  const bodyEl   = document.getElementById("toast-body");
+  const iconEl   = document.getElementById("toast-icon");
+  if (!toast) return;
+
+  // Set content
+  if (titleEl) titleEl.textContent = title;
+  if (bodyEl)  bodyEl.textContent  = body;
+
+  // Set variant styling
+  toast.classList.remove("toast-forest");
+  if (variant === "forest") {
+    toast.classList.add("toast-forest");
+    if (iconEl) iconEl.textContent = "🌲";
+  } else {
+    if (iconEl) iconEl.textContent = "⚠";
+  }
+
+  // Show and auto-hide
+  if (toastTimer) clearTimeout(toastTimer);
+  toast.classList.add("visible");
+  toastTimer = setTimeout(() => {
+    toast.classList.remove("visible");
+    toastTimer = null;
+  }, 5000);
+}
+
+// Keep old name as alias so out-of-India check still works
+function showDomainWarning() {
+  showWarning(
+    "Outside Analysed Forest Domain",
+    "This point is outside India's boundary. FWI data is only available for the Indian subcontinent."
+  );
+}
+
+
+
+
+
+  /* ── Panel collapse toggles ── */
+  (function () {
+    const leftPanel  = document.getElementById('left-panel');
+    const rightPanel = document.getElementById('right-panel');
+    const leftBtn    = document.getElementById('left-toggle');
+    const rightBtn   = document.getElementById('right-toggle');
+
+    if (leftBtn && leftPanel) {
+      leftBtn.addEventListener('click', () => {
+        const isNowCollapsed = leftPanel.classList.toggle('collapsed');
+        leftBtn.classList.toggle('panel-collapsed', isNowCollapsed);
+        leftBtn.textContent = isNowCollapsed ? '›' : '‹';
+      });
+    }
+
+    if (rightBtn && rightPanel) {
+      rightBtn.addEventListener('click', () => {
+        const isNowCollapsed = rightPanel.classList.toggle('collapsed');
+        rightBtn.classList.toggle('panel-collapsed', isNowCollapsed);
+        rightBtn.textContent = isNowCollapsed ? '‹' : '›';
+      });
+    }
+  })();
+
+
+
+  /* ── FWI forecast API ── */
+  async function fetchFwiMeta(forecastHour) {
+    try {
+      const res = await fetch(`/api/fwi/meta/?forecast_hour=${forecastHour}`);
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || `HTTP ${res.status}`);
+      return payload;
+    } catch (err) {
+      console.warn("[LSI] FWI meta failed:", err.message);
+      return null;
+    }
+  }
+
+  async function fetchFwiGrid(forecastHour) {
+    try {
+      const res = await fetch(`/api/fwi/?forecast_hour=${forecastHour}`);
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || `HTTP ${res.status}`);
+      return payload;
+    } catch (err) {
+      console.warn("[LSI] FWI grid failed:", err.message);
+      return { type: "FeatureCollection", features: [] };
+    }
+  }
+
+  function updateSidebarIndices(indices, updated) {
+    if (!indices) return;
+    const indexEls = {
+      ffmc: document.querySelector('[data-index="ffmc"]'),
+      dmc:  document.querySelector('[data-index="dmc"]'),
+      dc:   document.querySelector('[data-index="dc"]'),
+      isi:  document.querySelector('[data-index="isi"]'),
+      bui:  document.querySelector('[data-index="bui"]'),
+      fwi:  document.querySelector('[data-index="fwi"]'),
+      dsr:  document.querySelector('[data-index="dsr"]'),
+    };
+    Object.keys(indexEls).forEach((k) => {
+      if (indexEls[k] && typeof indices[k] === "number") {
+        indexEls[k].textContent = indices[k].toFixed(1);
+      }
+    });
+    const dataDateEl = document.getElementById("data-date");
+    if (dataDateEl && updated) dataDateEl.textContent = updated;
+  }
+
+  function syncForecastSelectOptions(available) {
+    const select = document.getElementById("forecast-day-select");
+    if (!select || !Array.isArray(available) || !available.length) return;
+    const allowed = new Set(available.map((a) => String(a.forecast_hour)));
+    [...select.options].forEach((opt) => {
+      opt.disabled = !allowed.has(opt.value);
+    });
+  }
+
   /* ── Fetch fire data through Django backend (keeps API key hidden) ── */
   async function fetchFIRMSData() {
     try {
@@ -122,10 +285,34 @@
     });
 
     map.setMaxBounds([[55.0, 1.0], [110.0, 45.0]]);
+    window.addEventListener("resize", () => map.resize());  // <-- add this
+
+
+    // Read the pointer from the canvas so coordinates update over every layer.
+    const mapCanvas = map.getCanvas();
+    mapCanvas.addEventListener("pointermove", (event) => {
+      const el = document.getElementById("coord-overlay");
+      if (!el) return;
+
+      const rect = mapCanvas.getBoundingClientRect();
+      const lngLat = map.unproject([
+        event.clientX - rect.left,
+        event.clientY - rect.top
+      ]);
+      el.textContent =
+        `${lngLat.lat.toFixed(4)}\u00B0N, ${lngLat.lng.toFixed(4)}\u00B0E`;
+    });
+    mapCanvas.addEventListener("pointerleave", () => {
+      const el = document.getElementById("coord-overlay");
+      if (el) el.textContent = "--\u00B0N, --\u00B0E";
+    });
+
+
 
     /* ---- after map style loads, add fire data layers ---- */
     map.on("load", async () => {
 
+      map.resize();
       map.addControl(new maplibregl.NavigationControl(), "top-right");
       map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 
@@ -199,7 +386,7 @@
         id:      "layer-fires-circle",
         type:    "circle",
         source:  "hotspots",
-        minzoom: 5,
+        minzoom: 9,
         paint: {
           "circle-radius": [
             "interpolate", ["linear"], ["zoom"],
@@ -253,10 +440,17 @@
       /* ── 8. OVERLAY TOGGLE CHECKBOXES ── */
 
       document.getElementById("layer-fires")?.addEventListener("change", (e) => {
-        const vis = e.target.checked ? "visible" : "none";
-        ["layer-fires-circle", "layer-fires-label"].forEach((id) => {
-          map.setLayoutProperty(id, "visibility", vis);
-        });
+        const zoom = map.getZoom();
+        map.setLayoutProperty(
+          "layer-fires-circle",
+          "visibility",
+          e.target.checked && zoom >= 9 ? "visible" : "none"
+        );
+        map.setLayoutProperty(
+          "layer-fires-label",
+          "visibility",
+          e.target.checked && zoom >= 10 ? "visible" : "none"
+        );
       });
 
       document.getElementById("layer-heat")?.addEventListener("change", (e) => {
@@ -348,7 +542,11 @@
           const geojson = await res.json();
           const src = map.getSource("bnd-" + key);
           if (src) src.setData(geojson);
-          console.log(`[LSI] Boundary "${key}" loaded — ${geojson.features?.length ?? "?"} features`);
+          // store states GeoJSON in the outer-scope variable for isPointInIndia()
+          if (key === "states") {
+            indiaStatesGeoJSON = geojson;  // indiaStatesGeoJSON declared at line 35
+            console.log(`[LSI] India boundary loaded — ${geojson.features?.length ?? "?"} states`);
+          }
         } catch (err) {
           console.warn(`[LSI] Boundary "${key}" failed:`, err.message);
         }
@@ -358,21 +556,299 @@
       setTimeout(() => fetchBoundary("districts"), 300);
       setTimeout(() => fetchBoundary("divisions"), 600);
 
+      /* ── 10. FWI FORECAST GRID LAYER ── */
+      const emptyFwi = { type: "FeatureCollection", features: [] };
+      map.addSource("fwi-grid", { type: "geojson", data: emptyFwi });
+      
+      map.addLayer({
+      id: "layer-fwi-heat",
+      type: "heatmap",
+      source: "fwi-grid",
+      maxzoom: 9,
+      paint: {
+        "heatmap-weight": [
+          "interpolate", ["linear"], ["get", "fwi"],
+          0, 0,  5, 0.15,  15, 0.4,  25, 0.7,  35, 1
+        ],
+        "heatmap-intensity": [
+          "interpolate", ["linear"], ["zoom"],
+          3, 0.7,  8, 1.8
+        ],
+        "heatmap-radius": [
+          "interpolate", ["linear"], ["zoom"],
+          3, 14,  6, 25,  9, 38
+        ],
+        "heatmap-color": [
+          "interpolate", ["linear"], ["heatmap-density"],
+          0, "rgba(37,99,235,0)",
+          0.2, "#2563eb",
+          0.4, "#65a30d",
+          0.6, "#ca8a04",
+          0.8, "#ea580c",
+          1, "#dc2626"
+        ],
+        "heatmap-opacity": [
+          "interpolate", ["linear"], ["zoom"],
+          7, 0.8,  9, 0
+        ]
+      }
+    });
+
+
+
+      map.addLayer({
+        id: "layer-fwi-grid",
+        type: "circle",
+        source: "fwi-grid",
+        minzoom: 9,
+        paint: {
+          "circle-radius": [
+            "interpolate", ["linear"], ["zoom"],
+            7, 3,
+            9, 6,
+            12, 9
+          ],
+          "circle-color": ["get", "color"],
+          "circle-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            7, 0,
+            8,  ["*",
+              0.65,
+              ["coalesce",               // use forest_cover if present, else 1.0
+                ["get", "forest_cover"],
+                1.0
+              ]
+            ]
+          ],
+          "circle-stroke-color": "rgba(255,255,255,0.35)",
+          "circle-stroke-width": 0.5
+        }
+      });
+
+      map.addLayer({
+        id: "layer-fwi-grid-label",
+        type: "symbol",
+        source: "fwi-grid",
+        minzoom: 10,
+        layout: {
+          "text-field": ["concat", ["to-string", ["round", ["get", "fwi"]]]],
+          "text-size": 9,
+          "text-offset": [0, -1.2],
+          "text-anchor": "bottom"
+        },
+        paint: {
+          "text-color": "#ffffff",
+          "text-halo-color": "rgba(0,0,0,0.65)",
+          "text-halo-width": 1
+        }
+      });
+
+            map.on("click", "layer-fwi-grid", (e) => {
+        const p = e.features[0].properties;
+        const risk = fwiClass(+p.fwi);
+
+        // Update sidebar index cards with the clicked grid cell values
+        const indices = { ffmc: p.ffmc, dmc: p.dmc, dc: p.dc,
+                          isi: p.isi, bui: p.bui, fwi: p.fwi, dsr: p.dsr };
+        Object.keys(indices).forEach((k) => {
+          const el = document.querySelector(`[data-index="${k}"]`);
+          if (el) el.textContent = Number(indices[k]).toFixed(1);
+        });
+
+        e.originalEvent.stopPropagation();
+      });
+
+      map.on("mouseenter", "layer-fwi-grid", () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", "layer-fwi-grid", () => { map.getCanvas().style.cursor = ""; });
+
+      document.getElementById("layer-fwi-grid")?.addEventListener("change", (e) => {
+        updateZoomLayerVisibility(e.target.checked);
+      });
+
+      function updateZoomLayerVisibility(fwiEnabled = true) {
+        const zoom = map.getZoom();
+        const fwiCheckbox = document.getElementById("layer-fwi-grid");
+        const firesCheckbox = document.getElementById("layer-fires");
+        const showFwi = fwiEnabled && (fwiCheckbox?.checked ?? true);
+        const showFires = firesCheckbox?.checked ?? true;
+
+        const visibility = {
+          "layer-fwi-heat": showFwi && zoom < 9,
+          "layer-fwi-grid": showFwi && zoom >= 9,
+          "layer-fwi-grid-label": showFwi && zoom >= 10,
+          "layer-fires-circle": showFires && zoom >= 9,
+          "layer-fires-label": showFires && zoom >= 10
+        };
+
+        Object.entries(visibility).forEach(([id, visible]) => {
+          if (map.getLayer(id)) {
+            map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+          }
+        });
+      }
+
+      map.on("zoom", () => updateZoomLayerVisibility());
+      updateZoomLayerVisibility();
+
+      async function loadFwiForecast(forecastHour) {
+        const loader = document.getElementById('fwi-loader');
+        if (loader) loader.classList.add('visible');      // show spinner
+
+        try {
+          activeForecastHour = forecastHour;
+          const meta = await fetchFwiMeta(forecastHour);
+          const grid = await fetchFwiGrid(forecastHour);
+
+          const src = map.getSource("fwi-grid");
+          if (src) src.setData(grid);
+
+          if (meta) {
+            updateSidebarIndices(meta.indices, meta.updated);
+            syncForecastSelectOptions(meta.available);
+            const validEl = document.getElementById("forecast-valid-time");
+            if (validEl) {
+              const match = (meta.available || []).find(
+                (a) => a.forecast_hour === forecastHour
+              );
+              validEl.textContent = match?.valid_time
+                ? `Valid time: ${match.valid_time}`
+                : meta.updated
+                  ? `Updated: ${meta.updated}`
+                  : "Valid time: —";
+            }
+          }
+
+          console.log(`[LSI] FWI layer fh=${forecastHour} features=${grid.features?.length ?? 0}`);
+        } finally {
+          if (loader) loader.classList.remove('visible');  // hide spinner always
+        }
+      }
+
+
+      window._loadFwiForecast = loadFwiForecast;
+      await loadFwiForecast(activeForecastHour);
+
+      document.getElementById("forecast-day-select")?.addEventListener("change", (e) => {
+        loadFwiForecast(parseInt(e.target.value, 10));
+      });
+
     }); // end map.on("load")
 
 
     /* ── 10. CLICK → show coordinates (only when not clicking a marker) ── */
-    map.on("click", (e) => {
-      const features = map.queryRenderedFeatures(e.point, { layers: ["layer-fires-circle"] });
-      if (features.length > 0) return;
+    /* ── CLICK ANYWHERE → GET FWI DATA ── */
+// Click anywhere on map → fetch nearest FWI and update sidebar cards
+map.on("click", async (e) => {
+  const features = map.queryRenderedFeatures(e.point, {
+    layers: ["layer-fires-circle", "layer-fwi-grid"]
+  });
+  if (features.length > 0) return;   // let layer-specific click handlers fire
 
-      const lng = e.lngLat.lng.toFixed(6);
-      const lat = e.lngLat.lat.toFixed(6);
-      new maplibregl.Popup()
-        .setLngLat([lng, lat])
-        .setHTML(`<b>Coordinates</b><br>Latitude: ${lat}<br>Longitude: ${lng}`)
-        .addTo(map);
+  const lat = e.lngLat.lat;
+  const lon = e.lngLat.lng;
+
+  // ── OUT-OF-DOMAIN GUARD ──
+  if (!isPointInIndia(lon, lat)) {
+    showDomainWarning();
+    return;    // stop here — don't call FWI API
+  }
+  // ─────────────────────────
+
+  try {
+    const res = await fetch(
+      `/api/fwi-point/?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&forecast_hour=${activeForecastHour}`
+    );
+
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+
+      // ── FOREST REGION GUARD ──
+      // clicked_forest_cover: -1 = mask not loaded (allow), 0-1 = actual coverage
+      const forestCover = d.clicked_forest_cover ?? -1;
+      const FOREST_THRESHOLD = 0.10;   // same threshold as backend
+      if (forestCover >= 0 && forestCover < FOREST_THRESHOLD) {
+        showWarning(
+          "Not a Forest Region",
+          `Forest cover at this point is only ${Math.round(forestCover * 100)}%. FWI analysis applies to forested areas only.`,
+          "forest"
+        );
+        return;   // don't update sidebar with non-forest FWI values
+      }
+
+      // ── LOCATION INFO PANEL ──
+      const locSection  = document.getElementById('loc-section');
+      const locCoords   = document.getElementById('loc-coords');
+      const locState    = document.getElementById('loc-state');
+      const locDistrict = document.getElementById('loc-district');
+      const locSubdiv   = document.getElementById('loc-subdiv');
+
+      if (locSection)  locSection.style.display = 'block';
+      if (locCoords)   locCoords.textContent     = `${d.lat.toFixed(4)}°N,  ${d.lon.toFixed(4)}°E`;
+
+      // State from already-loaded indiaStatesGeoJSON (no extra request)
+      if (locState) {
+        const sf = indiaStatesGeoJSON?.features?.find(
+          f => isPointInFeature(d.lon, d.lat, f)
+        );
+        locState.textContent =
+          sf?.properties?.ST_NM  ||
+          sf?.properties?.NAME_1  ||
+          sf?.properties?.name    || '—';
+      }
+
+      // District + sub-division via Nominatim reverse geocoding
+      if (locDistrict) locDistrict.textContent = '…';
+      if (locSubdiv)   locSubdiv.textContent   = '…';
+      fetch(
+        `https://nominatim.openstreetmap.org/reverse?lat=${d.lat}&lon=${d.lon}&format=json&zoom=10`,
+        { headers: { 'Accept-Language': 'en' } }
+      )
+        .then(r => r.json())
+        .then(geo => {
+          const a = geo.address || {};
+          if (locDistrict) locDistrict.textContent =
+            a.county || a.district || a.state_district || '—';
+          if (locSubdiv)   locSubdiv.textContent   =
+            a.suburb || a.village || a.town || a.municipality || '—';
+        })
+        .catch(() => {
+          if (locDistrict) locDistrict.textContent = '—';
+          if (locSubdiv)   locSubdiv.textContent   = '—';
+        });
+      // ────────────────────────
+
+      // Update every sidebar index card with the clicked-point values
+    const map_indices = {
+      ffmc: d.ffmc, dmc: d.dmc, dc: d.dc,
+      isi: d.isi, bui: d.bui, fwi: d.fwi, dsr: d.dsr
+    };
+    Object.keys(map_indices).forEach((k) => {
+      const el = document.querySelector(`[data-index="${k}"]`);
+      if (el) {
+        el.textContent = Number(map_indices[k]).toFixed(1);
+        // briefly highlight the card
+        const card = el.closest(".index-card");
+        if (card) {
+          card.style.borderColor = "rgba(37,99,235,0.7)";
+          setTimeout(() => card.style.borderColor = "", 1500);
+        }
+      }
     });
+
+    // Update the "Updated" HUD text with click location
+    const dateEl = document.getElementById("data-date");
+    if (dateEl) {
+      dateEl.textContent =
+        `Selected grid: ${d.lat.toFixed(2)}°N, ${d.lon.toFixed(2)}°E`;
+      }
+    }
+      catch (err) {
+    console.warn("[LSI] FWI point click failed:", err.message);
+  }
+});
+
 
     /* ── 11. FLY-TO helper ── */
     window._mapFlyTo = (lat, lon) => {
@@ -485,27 +961,9 @@
    *  SHARED UI LOGIC
    * ============================================================ */
 
-  /* ── Sidebar: CFFDRS index values ── */
-  if (data) {
-    const idx = data.nationalIndices;
-    const indexEls = {
-      ffmc: document.querySelector('[data-index="ffmc"]'),
-      dmc:  document.querySelector('[data-index="dmc"]'),
-      dc:   document.querySelector('[data-index="dc"]'),
-      isi:  document.querySelector('[data-index="isi"]'),
-      bui:  document.querySelector('[data-index="bui"]'),
-      fwi:  document.querySelector('[data-index="fwi"]'),
-      dsr:  document.querySelector('[data-index="dsr"]'),
-    };
-    Object.keys(indexEls).forEach((k) => {
-      if (indexEls[k]) {
-        indexEls[k].textContent =
-          typeof idx[k] === "number" ? idx[k].toFixed(1) : idx[k];
-      }
-    });
-
-    const dataDateEl = document.getElementById("data-date");
-    if (dataDateEl) dataDateEl.textContent = data.updated;
+  /* ── Sidebar: fallback static indices until live FWI API loads ── */
+  if (data && !window._loadFwiForecast) {
+    updateSidebarIndices(data.nationalIndices, data.updated);
   }
 
   /* ── Ecoregion chart ── */
