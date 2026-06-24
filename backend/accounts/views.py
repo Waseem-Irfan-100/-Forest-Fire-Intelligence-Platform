@@ -2,7 +2,6 @@ from django.http import JsonResponse
 from django.contrib.auth import authenticate, login, logout
 from django.views.decorators.http import require_http_methods
 from .models import CustomUser
-from django.shortcuts import render
 
 import json
 
@@ -51,7 +50,7 @@ def auth_signup(request):
         return JsonResponse({
             "authenticated": True,
             "username": user.username,
-            "redirect": "/dashboard/"
+            "redirect": "/"
         })
 
     except Exception as e:
@@ -69,7 +68,7 @@ def auth_login(request):
 
         email = data.get("email")
         password = data.get("password")
-        role=data.get("role")
+        role = data.get("role")
 
         try:
             user_obj = CustomUser.objects.get(email=email)
@@ -97,7 +96,7 @@ def auth_login(request):
         return JsonResponse({
             "authenticated": True,
             "username": user.get_username(),
-            "redirect": "/dashboard/"
+            "redirect": "/"
         })
 
     except Exception as e:
@@ -122,25 +121,4 @@ def auth_status(request):
 
     return JsonResponse({
         "authenticated": request.user.is_authenticated
-    })
-
-def login_page(request):
-
-    return render(
-        request,
-        "login.html"
-    )
-
-
-def dashboard_page(request):
-
-    context = {}
-    if request.user.is_authenticated: context["user_name"] = request.user.first_name or request.user.username
-    context["user_email"] = request.user.email
-    context["user_initials"] = (request.user.first_name or request.user.username)[:2].upper()
-    
-    return render(
-        request,
-        "dashboard.html",
-        context
-    )
+    })
