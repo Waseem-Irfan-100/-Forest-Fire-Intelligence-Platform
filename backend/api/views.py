@@ -10,7 +10,7 @@ import psycopg2
 import requests
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import JsonResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods
 
@@ -104,12 +104,15 @@ FIRMS_AREA_URL = (
     "{key}/VIIRS_SNPP_NRT/{bbox}/{days}"
 )
 
-FWI_FORECAST_HOURS = (0, 24, 48, 72)
+FWI_FORECAST_HOURS = (0, 6, 12, 18, 24, 48, 72)
 FWI_LABELS = {
-    0: "Today (analysis)",
-    24: "Day +1",
-    48: "Day +2",
-    72: "Day +3",
+    0:  "Today — 0h (analysis)",
+    6:  "Today — +6h",
+    12: "Today — +12h",
+    18: "Today — +18h",
+    24: "Day +1 (24h)",
+    48: "Day +2 (48h)",
+    72: "Day +3 (72h)",
 }
 
 
@@ -330,27 +333,6 @@ def fires(request):
     return JsonResponse(rows, safe=False)
 
 
-def _frontend_path(*parts):
-    return settings.FRONTEND_DIR.joinpath(*parts)
-
-
-def _serve_frontend_file(relative_path, content_type="text/html"):
-    path = _frontend_path(relative_path)
-    if not path.is_file():
-        raise Http404(f"Missing frontend file: {relative_path}")
-    return FileResponse(path.open("rb"), content_type=content_type)
-
-
-@ensure_csrf_cookie
-@require_GET
-def dashboard_page(request):
-    return _serve_frontend_file("dashboard.html")
-
-
-@ensure_csrf_cookie
-@require_GET
-def login_page(request):
-    return _serve_frontend_file("login.html")
 
 
 @require_http_methods(["GET"])

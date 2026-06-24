@@ -50,7 +50,7 @@ def main() -> None:
         print("=" * 60)
 
     if not manifest.get("skip_fwi"):
-        _run_step("STEP 4 : CALCULATE FWI", "calculate_fwi.py")
+        _run_step("STEP 4 : CALCULATE FWI", "calculate_fwi_ecmwf.py")
     else:
         print("=" * 60)
         print("STEP 4 : CALCULATE FWI — SKIPPED")
