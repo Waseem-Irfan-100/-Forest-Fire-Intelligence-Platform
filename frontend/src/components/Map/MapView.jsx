@@ -351,7 +351,7 @@ export default function MapView({
         const { lat, lng: lon } = e.lngLat;
 
         if (!isPointInIndia(lon, lat, indiaGeoJSON.current)) {
-          onShowToast?.('Outside Analysed Forest Domain', "This point is outside India's boundary. FWI data is only available for the Indian subcontinent.", 'domain');
+          onShowToast?.('Outside Analysed Country Domain', "This point is outside India's boundary. FWI data is only available for the Indian subcontinent.", 'domain');
           return;
         }
 

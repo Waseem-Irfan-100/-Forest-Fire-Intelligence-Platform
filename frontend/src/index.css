@@ -598,6 +598,7 @@ html, body { height: 100%; font-family: var(--font-sans); background: var(--bg);
       width: 100%;
       max-width: 1020px;
       min-height: min(700px, calc(100dvh - 32px));
+      max-height: calc(100dvh - 32px);
       border: 1px solid rgba(147, 197, 253, 0.12);
       border-radius: var(--border-radius-xl);
       overflow: hidden;
@@ -776,7 +777,7 @@ html, body { height: 100%; font-family: var(--font-sans); background: var(--bg);
       padding: clamp(28px, 5vw, 52px) clamp(24px, 4.5vw, 48px);
       display: flex;
       flex-direction: column;
-      justify-content: center;
+      overflow-y: auto;
       position: relative;
     }
 
@@ -794,6 +795,8 @@ html, body { height: 100%; font-family: var(--font-sans); background: var(--bg);
       max-width: 360px;
       width: 100%;
       margin: 0 auto;
+      padding-top: 20px;
+      padding-bottom: 20px;
     }
 
     .right-header {
