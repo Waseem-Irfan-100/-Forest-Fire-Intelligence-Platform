@@ -1,9 +1,10 @@
+import os
 import psycopg2
 
 conn = psycopg2.connect(
     dbname="forestfiredb",
     user="postgres",
-    password="REDACTED",
+    password=os.getenv("DB_PASSWORD", ""),
     host="localhost",
     port="5433"
 )

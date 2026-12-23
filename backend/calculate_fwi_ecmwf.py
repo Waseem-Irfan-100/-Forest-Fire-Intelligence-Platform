@@ -42,6 +42,7 @@ After each cycle, fh = 0, 6, 12, 18, 24 rows are archived to
 fwi_archive so the next cycle can use them for initialisation.
 """
 from __future__ import annotations
+import os
 
 import math
 import sys
@@ -60,10 +61,10 @@ from util import local_hour, sunrise_sunset_hours
 # ─────────────────────────────────────────────────────────────────
 DB_CONFIG = {
     "dbname":   "forestfiredb",
-    "user":     "postgres",
-    "password": "REDACTED",
-    "host":     "localhost",
-    "port":     "5433",
+    "user":     os.getenv("DB_USER", "postgres"),
+    "password": os.getenv("DB_PASSWORD", ""),
+    "host":     os.getenv("DB_HOST", "localhost"),
+    "port":     os.getenv("DB_PORT", "5433"),
 }
 
 # All forecast hours stored in weather_grid

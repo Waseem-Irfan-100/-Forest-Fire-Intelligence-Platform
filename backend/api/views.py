@@ -15,9 +15,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods
 
 # ── Forest mask: loaded once at server startup, reused per request ──
-_FOREST_MASK_PATH = os.path.join(
-    os.path.dirname(__file__), '..', 'data', 'forest_mask.tif'
-)
+_FOREST_MASK_PATH = os.getenv("FOREST_MASK_PATH", "")
 _forest_mask_data      = None   # numpy 2-D array of pixel values
 _forest_mask_transform = None   # affine transform (pixel ↔ lat/lon)
 _forest_mask_crs       = None
@@ -33,11 +31,10 @@ try:
         if _forest_mask_data.max() > 1.0:
             _forest_mask_data = _forest_mask_data / 100.0
 
-    # Your mask is EPSG:7755 (India NSF LCC, metres).
     # All lat/lon clicks must be reprojected before sampling.
     _wgs84_to_mask_crs = Transformer.from_crs(
         "EPSG:4326",        # our coordinates: geographic lat/lon (WGS84)
-        _forest_mask_crs,   # mask's CRS: EPSG:7755 projected metres
+        _forest_mask_crs,
         always_xy=True      # input order: (lon, lat) → output: (easting, northing)
     )
     print(f"[LSI] Forest mask loaded: {_forest_mask_data.shape}, "

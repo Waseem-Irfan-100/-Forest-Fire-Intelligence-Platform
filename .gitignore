@@ -4,3 +4,24 @@
 
 # Ignore the entire data directory where downloads are saved
 backend/data/
+# Secrets and local config
+.env
+**/.env
+!**/.env.example
+.cdsapirc
+**/.cdsapirc
+*credentials*
+*.db
+*.sqlite3
+
+# Restricted data (forest mask and other rasters)
+*.tif
+*.tiff
+*.nc
+*.zarr/
+data/
+
+# Python / editor junk
+__pycache__/
+*.pyc
+.vscode/

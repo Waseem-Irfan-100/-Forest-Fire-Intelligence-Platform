@@ -1,10 +1,11 @@
+import os
 import psycopg2
 
 conn = psycopg2.connect(
     host="localhost",
     database="wildfire",
     user="postgres",
-    password="REDACTED"
+    password=os.getenv("DB_PASSWORD", "")
 )
 
 cur = conn.cursor()
